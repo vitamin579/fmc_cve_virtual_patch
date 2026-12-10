@@ -43,14 +43,13 @@ Never hard-code or print credentials/tokens.
    (Balanced Security and Connectivity, Connectivity Over Security, Security Over Connectivity,
    Maximum Detection, No Rules Active). Show a numbered table (name, base policy, inspection mode, description).
 3. **User selects** a policy by number (or `q` to quit).
-4. **Download all IPS rules** for the policy (paged, with a progress bar).
-5. **Show policy details**: name, ID, description, base policy, inspection mode, total rules, number of overridden
-   rules, and a table with rule counts per state. **Mandatory rows: ALERT, BLOCK, DISABLE** (always shown, even if 0);
-   any other state (DROP, REJECT, PASS, REWRITE…) shown as additional rows. Include percentages and total.
+4. **Do not download all IPS rules.** Fetch the policy with `includeCount=true` and use `metadata.ruleCount`.
+5. **Show policy details**: name, ID, description, base policy, inspection mode, total rules (sum of state counts),
+   number of overridden rules (`ruleCount.overridden`), and a table with rule counts per state. **Mandatory rows: ALERT, BLOCK, DISABLE** (always shown, even if 0);
+   any other state (DROP, REJECT, PASS, REWRITE…) shown as additional rows when its count is > 0. Include percentages and total.
 6. **Ask for a CVE** in format `YYYY-NNNNN` (regex `^(?:CVE-)?(\d{4})-(\d{4,7})$`, case-insensitive). Re-prompt on invalid input.
-7. **Search** the downloaded rules for the CVE: match `reference:cve,<YYYY-NNNNN>` in `ruleData` and `CVE-<id>` in `msg`
-   (do not match longer indexes, e.g. `2021-4422` must not match `2021-44228`). If downloaded rules contain no `ruleData`,
-   fall back to server-side `filter=fts:<cve>`. Show a table: #, GID:SID, revision, message, effective state,
+7. **Search** the policy's rules on FMC with `filter=cve:<YYYY-NNNNN>`. Drop results whose `reference:cve,…` entries in
+   `ruleData` exist but don't include the exact CVE (e.g. `2021-4422` must not match `2021-44228`). Show a table: #, GID:SID, revision, message, effective state,
    default state, set by (override/default). If nothing matches, say so and go to step 9.
 8. **Choose target rules**: if more than one match, let the user select a single rule number or `all` (default `all`).
    **Ask for the new state**: `0` Don't change, `1` Alert, `2` Block, `3` Disable, `4` Revert to default.
@@ -74,7 +73,8 @@ Config path prefix: `/api/fmc_config/v1/domain/{domainUUID}`. Global domain UUID
 | Auth (cdFMC) | Header `Authorization: Bearer <CDFMC_API_TOKEN>` | |
 | Domains (cdFMC) | `GET /api/fmc_platform/v1/info/domain` | fall back to Global UUID |
 | Policies | `GET {prefix}/policy/intrusionpolicies?expanded=true&limit=1000` | fields: `id`, `name`, `description`, `basePolicy.name`, `inspectionMode`, `isSystemDefined` |
-| Rules | `GET {prefix}/object/intrusionrules?filter=ipspolicy:{policyId}&expanded=true&limit=1000&offset=N` | Paged: loop until `offset >= paging.count`. On HTTP 400 retry without the filter. |
+| Policy rule counts | `GET {prefix}/policy/intrusionpolicies/{policyId}?includeCount=true` | `metadata.ruleCount`: `alert`, `block`, `disabled`, `drop`, `reject`, `pass`, `rewrite`, `overridden` |
+| Rules by CVE | `GET {prefix}/policy/intrusionpolicies/{policyId}/intrusionrules?filter=cve:{YYYY-NNNNN}&expanded=true&limit=1000&offset=N` | Paged: loop until `offset >= paging.count`. |
 | One rule | `GET {prefix}/object/intrusionrules/{ruleId}` | |
 | Change state | `PUT {prefix}/object/intrusionrules/{ruleId}` | body below |
 

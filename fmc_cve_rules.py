@@ -12,14 +12,13 @@ import sys
 import time
 from collections import Counter
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any
 
 import requests
 import urllib3
 from dotenv import load_dotenv
 from rich.console import Console
 from rich.panel import Panel
-from rich.progress import BarColumn, MofNCompleteColumn, Progress, TextColumn, TimeElapsedColumn
 from rich.prompt import Confirm, Prompt
 from rich.table import Table
 
@@ -227,12 +226,7 @@ class FMCClient:
     def _cfg_path(self) -> str:
         return f"/api/fmc_config/v1/domain/{self.domain_uuid}"
 
-    def get_all(
-        self,
-        path: str,
-        params: dict[str, Any] | None = None,
-        progress: Callable[[int, int], None] | None = None,
-    ) -> list[dict[str, Any]]:
+    def get_all(self, path: str, params: dict[str, Any] | None = None) -> list[dict[str, Any]]:
         items: list[dict[str, Any]] = []
         offset = 0
         while True:
@@ -241,8 +235,6 @@ class FMCClient:
             page = data.get("items", [])
             items.extend(page)
             total = data.get("paging", {}).get("count", len(items))
-            if progress:
-                progress(len(items), total)
             offset += len(page)
             if not page or offset >= total:
                 return items
@@ -259,23 +251,15 @@ class FMCClient:
         ]
         return sorted(custom, key=lambda p: p.get("name", "").lower())
 
-    def get_policy_rules(
-        self, policy_id: str, progress: Callable[[int, int], None] | None = None
-    ) -> list[dict[str, Any]]:
-        try:
-            return self.get_all("/object/intrusionrules", {"filter": f"ipspolicy:{policy_id}"}, progress)
-        except FMCError as exc:
-            if "HTTP 400" not in str(exc):
-                raise
-            # Some FMC versions only accept ipspolicy together with "overrides".
-            return self.get_all("/object/intrusionrules", None, progress)
+    def get_policy_with_counts(self, policy_id: str) -> dict[str, Any]:
+        path = f"{self._cfg_path}/policy/intrusionpolicies/{policy_id}"
+        return self._request("GET", path, params={"includeCount": "true"}).json()
+
+    def search_policy_rules_by_cve(self, policy_id: str, cve: str) -> list[dict[str, Any]]:
+        return self.get_all(f"/policy/intrusionpolicies/{policy_id}/intrusionrules", {"filter": f"cve:{cve}"})
 
     def get_rule(self, rule_id: str) -> dict[str, Any]:
         return self._request("GET", f"{self._cfg_path}/object/intrusionrules/{rule_id}").json()
-
-    def search_rules_fts(self, text: str, policy_id: str) -> list[dict[str, Any]]:
-        rules = self.get_all("/object/intrusionrules", {"filter": f"fts:{text}"})
-        return [r for r in rules if find_rule_action(r, policy_id) is not None]
 
     def set_rule_state(self, rule: dict[str, Any], policy: dict[str, Any], state: str) -> dict[str, Any]:
         body = {
@@ -336,11 +320,6 @@ def parse_cve(text: str) -> str | None:
     return f"{match.group(1)}-{match.group(2)}" if match else None
 
 
-def rule_matches_cve(rule: dict[str, Any], cve: str) -> bool:
-    pattern = re.compile(rf"(?:cve\s*,\s*|cve-){re.escape(cve)}(?!\d)", re.IGNORECASE)
-    return bool(pattern.search(rule.get("ruleData") or "") or pattern.search(rule.get("msg") or ""))
-
-
 def rule_cves(rule: dict[str, Any]) -> list[str]:
     found = re.findall(r"reference\s*:\s*cve\s*,\s*(\d{4}-\d{4,7})", rule.get("ruleData") or "", re.IGNORECASE)
     return sorted(set(found))
@@ -377,29 +356,24 @@ def choose_policy(policies: list[dict[str, Any]]) -> dict[str, Any] | None:
     return None if answer == "q" else policies[int(answer) - 1]
 
 
-def download_rules(client: FMCClient, policy: dict[str, Any]) -> list[dict[str, Any]]:
-    with Progress(
-        TextColumn("[cyan]Downloading rules"),
-        BarColumn(),
-        MofNCompleteColumn(),
-        TimeElapsedColumn(),
-        console=console,
-    ) as progress:
-        task = progress.add_task("download", total=None)
-        rules = client.get_policy_rules(
-            policy["id"], lambda done, total: progress.update(task, completed=done, total=total)
-        )
-    return [r for r in rules if find_rule_action(r, policy["id"]) is not None or not r.get("ruleAction")]
+def policy_rule_counts(policy: dict[str, Any]) -> tuple[Counter[str], int | None]:
+    """Return (rules per state, overridden rules) from the policy's metadata.ruleCount."""
+    raw = (policy.get("metadata") or {}).get("ruleCount") or policy.get("ruleCount") or {}
+    states: Counter[str] = Counter()
+    overrides: int | None = None
+    for key, value in raw.items():
+        if not isinstance(value, int):
+            continue
+        if key.lower() == "overridden":
+            overrides = value
+        else:
+            states[_norm_state(key) or key.upper()] += value
+    return states, overrides
 
 
-def show_policy_summary(policy: dict[str, Any], rules: list[dict[str, Any]]) -> None:
-    states = Counter()
-    overrides = 0
-    for r in rules:
-        effective, _, override = rule_state(r, policy["id"])
-        states[effective] += 1
-        overrides += 1 if override else 0
-    total = len(rules)
+def show_policy_summary(policy: dict[str, Any]) -> None:
+    states, overrides = policy_rule_counts(policy)
+    total = sum(states.values())
 
     info = Table.grid(padding=(0, 2))
     info.add_column(style="bold")
@@ -410,14 +384,17 @@ def show_policy_summary(policy: dict[str, Any], rules: list[dict[str, Any]]) -> 
     info.add_row("Base policy", (policy.get("basePolicy") or {}).get("name", "-"))
     info.add_row("Inspection mode", policy.get("inspectionMode", "-"))
     info.add_row("Total rules", f"{total:,}")
-    info.add_row("Overridden rules", f"{overrides:,}")
+    info.add_row("Overridden rules", f"{overrides:,}" if overrides is not None else "-")
     console.print(Panel(info, title="Policy details", border_style="cyan"))
+    if not states:
+        console.print("[yellow]FMC did not return rule counts for this policy.[/yellow]")
+        return
 
     table = Table(title="Rules by state", header_style="bold cyan")
     table.add_column("State")
     table.add_column("Rules", justify="right")
     table.add_column("%", justify="right")
-    ordered = list(MANDATORY_STATES) + sorted(s for s in states if s not in MANDATORY_STATES)
+    ordered = list(MANDATORY_STATES) + sorted(s for s in states if s not in MANDATORY_STATES and states[s])
     for state in ordered:
         count = states.get(state, 0)
         pct = f"{(count / total * 100):.1f}" if total else "0.0"
@@ -460,14 +437,11 @@ def show_matches(matches: list[dict[str, Any]], policy_id: str, cve: str) -> Non
     console.print(table)
 
 
-def find_cve_rules(
-    client: FMCClient, policy: dict[str, Any], rules: list[dict[str, Any]], cve: str
-) -> list[dict[str, Any]]:
-    if any(r.get("ruleData") for r in rules):
-        matches = [r for r in rules if rule_matches_cve(r, cve)]
-    else:
-        console.print("[dim]Rule bodies not included in download; using FMC full-text search.[/dim]")
-        matches = [r for r in client.search_rules_fts(cve, policy["id"]) if rule_matches_cve(r, cve)]
+def find_cve_rules(client: FMCClient, policy: dict[str, Any], cve: str) -> list[dict[str, Any]]:
+    with console.status(f"Searching rules for CVE-{cve}..."):
+        rules = client.search_policy_rules_by_cve(policy["id"], cve)
+    # Drop rules whose CVE references don't include the exact CVE (e.g. 2021-4422 vs 2021-44228).
+    matches = [r for r in rules if not rule_cves(r) or cve in rule_cves(r)]
     return sorted(matches, key=lambda r: (r.get("gid", 0), r.get("sid", 0)))
 
 
@@ -540,11 +514,13 @@ def run(client: FMCClient) -> None:
         if policy is None:
             return
 
-        rules = download_rules(client, policy)
-        show_policy_summary(policy, rules)
+        with console.status("Retrieving policy rule counts..."):
+            details = client.get_policy_with_counts(policy["id"])
+        policy = {**policy, **details}
+        show_policy_summary(policy)
 
         cve = ask_cve()
-        matches = find_cve_rules(client, policy, rules, cve)
+        matches = find_cve_rules(client, policy, cve)
         if not matches:
             console.print(f"[yellow]No rules referencing CVE-{cve} found in policy '{policy['name']}'.[/yellow]")
         else:

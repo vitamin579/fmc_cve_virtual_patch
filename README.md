@@ -2,17 +2,18 @@
 
 Interactive Python CLI for Cisco Secure Firewall Management Center (on-prem **FMC** or cloud-delivered **cdFMC**).
 It lets you pick a custom Snort 3 intrusion (IPS) policy, shows a summary of its rules, finds the rules that
-reference a given CVE and changes their state in that policy.
+reference a given CVE and changes their state in that policy. Only the rules matching the CVE are downloaded.
 
 ## Workflow
 
 1. Connects to the FMC REST API (local FMC or cdFMC, selected in `.env`).
 2. Lists all **non-default** intrusion policies (Cisco built-in base policies are hidden).
 3. You select a policy.
-4. Downloads all Snort 3 IPS rules for that policy (paged, with progress bar).
-5. Shows policy details and the number of rules in **Alert**, **Block** and **Disable** state (plus any other states such as Drop, Reject, Pass).
-6. Asks for a CVE in the format `YYYY-NNNNN` (e.g. `2021-44228`; the `CVE-` prefix is optional).
-7. Shows every rule in the policy referencing that CVE with its current state and whether it is a policy override or the default.
+4. Shows policy details and the number of rules in **Alert**, **Block** and **Disable** state (plus any other states such as Drop, Reject, Pass),
+   using the rule counts FMC returns for the policy – the rules themselves are not downloaded.
+5. Asks for a CVE in the format `YYYY-NNNNN` (e.g. `2021-44228`; the `CVE-` prefix is optional).
+6. Queries FMC for the policy's rules with the filter `cve:<YYYY-NNNNN>`.
+7. Shows every matching rule with its current state and whether it is a policy override or the default.
 8. If several rules match, you choose one rule or **all**.
 9. Offers to change the state: *Don't change*, *Alert*, *Block*, *Disable* or *Revert to default*.
 10. Saves the change on FMC and verifies it by reading the rule back.
@@ -77,12 +78,14 @@ All configuration calls use `/api/fmc_config/v1/domain/{domainUUID}` prefixed by
 | Login (local) | `POST /api/fmc_platform/v1/auth/generatetoken` (Basic auth → `X-auth-access-token`, `DOMAINS` headers) |
 | Domains (cdFMC) | `GET /api/fmc_platform/v1/info/domain` (Bearer token) |
 | List policies | `GET .../policy/intrusionpolicies?expanded=true` |
-| Download rules | `GET .../object/intrusionrules?filter=ipspolicy:{policyId}&expanded=true&limit=1000&offset=N` |
+| Policy rule counts | `GET .../policy/intrusionpolicies/{policyId}?includeCount=true` (`metadata.ruleCount`) |
+| Find rules by CVE | `GET .../policy/intrusionpolicies/{policyId}/intrusionrules?filter=cve:{YYYY-NNNNN}&expanded=true&limit=1000` |
 | Change state | `PUT .../object/intrusionrules/{ruleId}` with `ruleAction[{policy, overrideState}]` |
 | Verify | `GET .../object/intrusionrules/{ruleId}` |
 
 - A rule's effective state in a policy is `overrideState` if set, otherwise `defaultState`.
-- CVEs are matched in the rule text (`reference:cve,YYYY-NNNNN`) and in the rule message.
+- CVE matching is done by FMC (`cve:` filter); rules whose `reference:cve,…` entries don't contain the exact CVE
+  (e.g. `2021-4422` vs `2021-44228`) are dropped from the results.
 - "Revert to default" sends `overrideState: DEFAULT`, which removes the policy override.
 - Handles paging, API rate limiting (HTTP 429 retry), and expired tokens (automatic re-login for local FMC).
 
