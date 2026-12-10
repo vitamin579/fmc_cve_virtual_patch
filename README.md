@@ -60,9 +60,9 @@ cp .env.example .env
 ## Usage
 
 ```bash
-.venv/bin/python fmc_cve_rules.py
+.venv/bin/python fmc_virtual_patch_interactive.py
 # or with a different environment file
-.venv/bin/python fmc_cve_rules.py --env-file prod.env
+.venv/bin/python fmc_virtual_patch_interactive.py --env-file prod.env
 ```
 
 Press `Ctrl+C` at any time to exit.
@@ -93,7 +93,7 @@ All configuration calls use `/api/fmc_config/v1/domain/{domainUUID}` prefixed by
 
 | File | Purpose |
 |---|---|
-| `fmc_cve_rules.py` | The script |
+| `fmc_virtual_patch_interactive.py` | The script |
 | `.env.example` | Template for the environment file |
 | `.env` | Your connection settings and credentials (not committed) |
 | `requirements.txt` | Python dependencies (`requests`, `python-dotenv`, `rich`) |

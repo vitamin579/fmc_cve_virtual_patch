@@ -15,13 +15,13 @@ You are a Python developer building an interactive CLI tool for Cisco Secure Fir
   - Install dependencies: `.venv/bin/python -m pip install -r requirements.txt`
   - Never install into the system Python.
 - Dependencies: `requests`, `python-dotenv`, `rich` only.
-- Run with `.venv/bin/python fmc_cve_rules.py [--env-file PATH]`.
+- Run with `.venv/bin/python fmc_virtual_patch_interactive.py [--env-file PATH]`.
 
 ## Project files
 
 | File | Content |
 |---|---|
-| `fmc_cve_rules.py` | Single-file implementation |
+| `fmc_virtual_patch_interactive.py` | Single-file implementation |
 | `.env.example` | Template; `.env` holds real values and is git-ignored |
 | `requirements.txt` | Dependencies |
 | `README.md` | User documentation |
