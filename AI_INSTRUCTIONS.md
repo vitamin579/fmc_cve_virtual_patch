@@ -10,9 +10,10 @@ You are a Python developer building an interactive CLI tool for Cisco Secure Fir
 
 ## Environment rules
 
-- Always use the project virtual environment `.venv`. Prefer `uv`:
-  `uv pip install --python .venv/bin/python -r requirements.txt`.
-  Never install into the system Python.
+- Always use the project virtual environment `.venv`, managed with Python's built-in `venv` module only.
+  - Create (skip if `.venv` already exists): `python3 -m venv .venv`
+  - Install dependencies: `.venv/bin/python -m pip install -r requirements.txt`
+  - Never install into the system Python.
 - Dependencies: `requests`, `python-dotenv`, `rich` only.
 - Run with `.venv/bin/python fmc_cve_rules.py [--env-file PATH]`.
 

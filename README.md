@@ -32,8 +32,8 @@ reference a given CVE and changes their state in that policy. Only the rules mat
 
 ```bash
 # create / reuse the virtual environment
-uv venv .venv                      # skip if .venv already exists
-uv pip install --python .venv/bin/python -r requirements.txt
+python3 -m venv .venv                          # skip if .venv already exists
+.venv/bin/python -m pip install -r requirements.txt
 
 # configure the connection
 cp .env.example .env
