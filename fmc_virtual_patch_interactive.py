@@ -36,6 +36,8 @@ SYSTEM_POLICY_NAMES = {
 PAGE_LIMIT = 1000
 MAX_RETRIES = 5
 REQUEST_TIMEOUT = 120
+# A single CVE maps to a handful of rules; more than this means FMC ignored the cve: filter.
+MAX_CVE_RESULTS = 500
 
 STATE_STYLES = {
     "ALERT": "yellow",
@@ -51,6 +53,10 @@ CVE_INPUT_RE = re.compile(r"^(?:CVE-)?(\d{4})-(\d{4,7})$", re.IGNORECASE)
 
 
 class FMCError(Exception):
+    pass
+
+
+class TooManyResultsError(FMCError):
     pass
 
 
@@ -226,7 +232,9 @@ class FMCClient:
     def _cfg_path(self) -> str:
         return f"/api/fmc_config/v1/domain/{self.domain_uuid}"
 
-    def get_all(self, path: str, params: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    def get_all(
+        self, path: str, params: dict[str, Any] | None = None, max_items: int | None = None
+    ) -> list[dict[str, Any]]:
         items: list[dict[str, Any]] = []
         offset = 0
         while True:
@@ -235,6 +243,8 @@ class FMCClient:
             page = data.get("items", [])
             items.extend(page)
             total = data.get("paging", {}).get("count", len(items))
+            if max_items is not None and total > max_items:
+                raise TooManyResultsError(f"FMC returned {total:,} items, above the safety limit of {max_items:,}.")
             offset += len(page)
             if not page or offset >= total:
                 return items
@@ -256,7 +266,9 @@ class FMCClient:
         return self._request("GET", path, params={"includeCount": "true"}).json()
 
     def search_policy_rules_by_cve(self, policy_id: str, cve: str) -> list[dict[str, Any]]:
-        return self.get_all(f"/policy/intrusionpolicies/{policy_id}/intrusionrules", {"filter": f"cve:{cve}"})
+        return self.get_all(
+            f"/policy/intrusionpolicies/{policy_id}/intrusionrules", {"filter": f"cve:{cve}"}, MAX_CVE_RESULTS
+        )
 
     def get_rule(self, rule_id: str) -> dict[str, Any]:
         return self._request("GET", f"{self._cfg_path}/object/intrusionrules/{rule_id}").json()
@@ -320,9 +332,10 @@ def parse_cve(text: str) -> str | None:
     return f"{match.group(1)}-{match.group(2)}" if match else None
 
 
-def rule_cves(rule: dict[str, Any]) -> list[str]:
-    found = re.findall(r"reference\s*:\s*cve\s*,\s*(\d{4}-\d{4,7})", rule.get("ruleData") or "", re.IGNORECASE)
-    return sorted(set(found))
+def rule_matches_cve(rule: dict[str, Any], cve: str) -> bool:
+    """True only if the rule text or message explicitly references this exact CVE."""
+    pattern = re.compile(rf"(?:cve\s*,\s*|cve-){re.escape(cve)}(?!\d)", re.IGNORECASE)
+    return bool(pattern.search(rule.get("ruleData") or "") or pattern.search(rule.get("msg") or ""))
 
 
 def styled(state: str | None) -> str:
@@ -438,10 +451,22 @@ def show_matches(matches: list[dict[str, Any]], policy_id: str, cve: str) -> Non
 
 
 def find_cve_rules(client: FMCClient, policy: dict[str, Any], cve: str) -> list[dict[str, Any]]:
-    with console.status(f"Searching rules for CVE-{cve}..."):
-        rules = client.search_policy_rules_by_cve(policy["id"], cve)
-    # Drop rules whose CVE references don't include the exact CVE (e.g. 2021-4422 vs 2021-44228).
-    matches = [r for r in rules if not rule_cves(r) or cve in rule_cves(r)]
+    try:
+        with console.status(f"Searching rules for CVE-{cve}..."):
+            rules = client.search_policy_rules_by_cve(policy["id"], cve)
+    except TooManyResultsError as exc:
+        console.print(
+            f"[red]Search aborted:[/red] {exc} This FMC probably ignores the 'cve:' filter, "
+            "so the results cannot be trusted. No rules were changed."
+        )
+        return []
+    # Keep only rules that explicitly reference this exact CVE (e.g. 2021-4422 must not match 2021-44228).
+    matches = [r for r in rules if rule_matches_cve(r, cve)]
+    ignored = len(rules) - len(matches)
+    if not matches:
+        console.print(f"[yellow]No rules referencing CVE-{cve} found in policy '{policy['name']}'.[/yellow]")
+    if ignored:
+        console.print(f"[dim]Ignored {ignored} rule(s) returned by FMC whose text does not reference CVE-{cve}.[/dim]")
     return sorted(matches, key=lambda r: (r.get("gid", 0), r.get("sid", 0)))
 
 
@@ -470,6 +495,13 @@ def ask_new_state() -> str | None:
         console.print(f"  [bold]{key}[/bold]) {label}")
     answer = Prompt.ask("Choose new state", choices=list(options), default="0", show_choices=False)
     return options[answer][1]
+
+
+def confirm_change(policy: dict[str, Any], rules: list[dict[str, Any]], new_state: str) -> bool:
+    if len(rules) == 1:
+        return True
+    question = f"Apply [bold]{new_state}[/bold] to {len(rules)} rules in policy '{policy['name']}'?"
+    return Confirm.ask(question, default=False)
 
 
 def apply_state(client: FMCClient, policy: dict[str, Any], rules: list[dict[str, Any]], new_state: str) -> None:
@@ -521,13 +553,11 @@ def run(client: FMCClient) -> None:
 
         cve = ask_cve()
         matches = find_cve_rules(client, policy, cve)
-        if not matches:
-            console.print(f"[yellow]No rules referencing CVE-{cve} found in policy '{policy['name']}'.[/yellow]")
-        else:
+        if matches:
             show_matches(matches, policy["id"], cve)
             targets = select_rules(matches)
             new_state = ask_new_state()
-            if new_state:
+            if new_state and confirm_change(policy, targets, new_state):
                 apply_state(client, policy, targets, new_state)
             else:
                 console.print("No changes made.")

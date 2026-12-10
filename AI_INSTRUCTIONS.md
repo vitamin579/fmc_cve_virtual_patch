@@ -49,11 +49,14 @@ Never hard-code or print credentials/tokens.
    number of overridden rules (`ruleCount.overridden`), and a table with rule counts per state. **Mandatory rows: ALERT, BLOCK, DISABLE** (always shown, even if 0);
    any other state (DROP, REJECT, PASS, REWRITE…) shown as additional rows when its count is > 0. Include percentages and total.
 6. **Ask for a CVE** in format `YYYY-NNNNN` (regex `^(?:CVE-)?(\d{4})-(\d{4,7})$`, case-insensitive). Re-prompt on invalid input.
-7. **Search** the policy's rules on FMC with `filter=cve:<YYYY-NNNNN>`. Drop results whose `reference:cve,…` entries in
-   `ruleData` exist but don't include the exact CVE (e.g. `2021-4422` must not match `2021-44228`). Show a table: #, GID:SID, revision, message, effective state,
+7. **Search** the policy's rules on FMC with `filter=cve:<YYYY-NNNNN>`. If `paging.count` exceeds 500, abort the search
+   (the filter was ignored) and change nothing. Keep **only** rules whose `ruleData` or `msg` references the exact CVE
+   (regex `(?:cve\s*,\s*|cve-)<CVE>(?!\d)`, case-insensitive; `2021-4422` must not match `2021-44228`) and report how many
+   returned rules were ignored. Show a table: #, GID:SID, revision, message, effective state,
    default state, set by (override/default). If nothing matches, say so and go to step 9.
 8. **Choose target rules**: if more than one match, let the user select a single rule number or `all` (default `all`).
    **Ask for the new state**: `0` Don't change, `1` Alert, `2` Block, `3` Disable, `4` Revert to default.
+   If more than one rule is selected, ask for confirmation (default No).
    **Apply** the change on FMC, re-read each rule and show a Before/After/Status table.
    Do **not** deploy; print a reminder that deployment is required.
 9. **Ask** whether to start again (go to step 2) or quit.

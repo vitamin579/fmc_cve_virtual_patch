@@ -15,11 +15,14 @@ reference a given CVE and changes their state in that policy. Only the rules mat
 6. Queries FMC for the policy's rules with the filter `cve:<YYYY-NNNNN>`.
 7. Shows every matching rule with its current state and whether it is a policy override or the default.
 8. If several rules match, you choose one rule or **all**.
-9. Offers to change the state: *Don't change*, *Alert*, *Block*, *Disable* or *Revert to default*.
+9. Offers to change the state: *Don't change*, *Alert*, *Block*, *Disable* or *Revert to default*
+   (asks for confirmation when more than one rule is selected).
 10. Saves the change on FMC and verifies it by reading the rule back.
 11. Asks whether to start again (back to step 2) or quit.
 
 > **Changes are saved but not deployed.** Deploy the policy to your devices from FMC when ready.
+> The tool prints a deployment reminder only for verified changes. If a change shows *Unverified* or *Failed*,
+> it may still have been saved, so check the policy in the FMC UI and deploy if it shows pending changes.
 
 ## Requirements
 
@@ -84,8 +87,12 @@ All configuration calls use `/api/fmc_config/v1/domain/{domainUUID}` prefixed by
 | Verify | `GET .../object/intrusionrules/{ruleId}` |
 
 - A rule's effective state in a policy is `overrideState` if set, otherwise `defaultState`.
-- CVE matching is done by FMC (`cve:` filter); rules whose `reference:cve,…` entries don't contain the exact CVE
-  (e.g. `2021-4422` vs `2021-44228`) are dropped from the results.
+- CVE matching is done by FMC (`cve:` filter) and then checked locally: a rule is shown only if its rule text
+  (`reference:cve,…`) or message references the exact CVE (e.g. `2021-4422` does not match `2021-44228`).
+  Rules returned by FMC without such a reference are ignored, and the count of ignored rules is shown.
+- If FMC returns more than 500 rules for a CVE search, the search is aborted: this means the `cve:` filter
+  was ignored, and acting on the results could change unrelated rules.
+- When several rules are selected, you must confirm the change (default *No*) before anything is sent to FMC.
 - "Revert to default" sends `overrideState: DEFAULT`, which removes the policy override.
 - Handles paging, API rate limiting (HTTP 429 retry), and expired tokens (automatic re-login for local FMC).
 
@@ -108,3 +115,5 @@ All configuration calls use `/api/fmc_config/v1/domain/{domainUUID}` prefixed by
 | No policies listed | Only custom policies are shown; create one based on a Cisco base policy |
 | `HTTP 404` on intrusion rules | FMC older than 7.0 or policy not Snort 3 |
 | Change shows *Unverified* | FMC accepted the request but returned a different state; check the policy in the UI |
+| `Search aborted: FMC returned N items…` | FMC ignored the `cve:` filter (unsupported version?); no rules were changed |
+| `Ignored N rule(s) returned by FMC…` | FMC returned rules whose text doesn't reference the CVE; they are hidden for safety |
