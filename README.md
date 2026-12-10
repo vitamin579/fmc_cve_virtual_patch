@@ -105,6 +105,7 @@ All configuration calls use `/api/fmc_config/v1/domain/{domainUUID}` prefixed by
 | `.env` | Your connection settings and credentials (not committed) |
 | `requirements.txt` | Python dependencies (`requests`, `python-dotenv`, `rich`) |
 | `AI_INSTRUCTIONS.md` | Specification/prompt to recreate or extend this tool with another AI assistant |
+| `PROJECT_HISTORY.md` | Project history, decisions and open items – the starting point for the next developer or AI agent |
 
 ## Troubleshooting
 

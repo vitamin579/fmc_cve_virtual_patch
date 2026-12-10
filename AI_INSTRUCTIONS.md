@@ -26,6 +26,7 @@ You are a Python developer building an interactive CLI tool for Cisco Secure Fir
 | `requirements.txt` | Dependencies |
 | `README.md` | User documentation |
 | `AI_INSTRUCTIONS.md` | This file |
+| `PROJECT_HISTORY.md` | Handoff: history, decisions, verification status and open items. **Read it first** and update it after every change. |
 
 ## Configuration (`.env`)
 
@@ -120,7 +121,7 @@ Reliability:
 
 - Single module, type hints, small functions, `rich` for tables/prompts/progress.
 - Keep secrets in `.env` only; `.env` must be in `.gitignore`.
-- Keep README and this file in sync with any behaviour change.
+- Keep README, this file and `PROJECT_HISTORY.md` in sync with any behaviour change.
 
 ## Ideas for extensions
 
